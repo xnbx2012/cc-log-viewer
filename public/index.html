@@ -1,0 +1,1523 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Claude Code 会话历史查看器</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .chat-container { scrollbar-width: thin; scrollbar-color: #4b5563 #1f2937; }
+    .chat-container::-webkit-scrollbar { width: 8px; }
+    .chat-container::-webkit-scrollbar-track { background: #1f2937; }
+    .chat-container::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 4px; }
+    .thinking-content { font-family: 'Consolas', 'Monaco', monospace; font-size: 0.75rem; white-space: pre-wrap; }
+    .tool-card { transition: all 0.2s ease; }
+    .tool-card:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); }
+    /* Bubbles use a slightly constrained width but always leave side gutters and never overflow */
+    .message-bubble { max-width: calc(100% - 2rem); }
+    .content-block { animation: fadeIn 0.15s ease; }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .loading-spinner { border: 3px solid #374151; border-top-color: #60a5fa; border-radius: 50%; width: 36px; height: 36px; animation: spin 0.8s linear infinite; }
+    .resizer { width: 5px; cursor: col-resize; background: #374151; transition: background 0.2s; flex-shrink: 0; }
+    .resizer:hover { background: #6b7280; }
+    .chip { font-size: 0.65rem; padding: 1px 6px; border-radius: 4px; font-weight: 500; display: inline-block; white-space: nowrap; }
+    /* JSON / code blocks: wrap, never horizontal-scroll. Long strings (paths, code) break to next line. */
+    .code-block { font-family: 'Consolas', 'Monaco', monospace; font-size: 0.72rem; background: #0d0d0d; border-radius: 4px; padding: 10px; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; line-height: 1.5; }
+    .json-key { color: #9cdcfe; }
+    .json-string { color: #ce9178; }
+    .json-number { color: #b5cea8; }
+    .json-boolean { color: #569cd6; }
+    .json-null { color: #569cd6; }
+    pre { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; margin: 0; }
+    /* Breadcrumb wraps and shows every part in full; long ids/names break instead of overflowing */
+    .breadcrumb-bar { flex-wrap: wrap; word-break: break-all; overflow-wrap: anywhere; }
+    .breadcrumb-item { cursor: pointer; }
+    .breadcrumb-item:hover { text-decoration: underline; }
+    /* Inside tool cards: never let any child force horizontal overflow */
+    .tool-card, .tool-card * { min-width: 0; }
+    .tool-card pre, .tool-card .code-block { max-width: 100%; }
+    /* Collapsible region inside a tool card */
+    .tool-section { border-top: 1px solid rgba(75,85,99,0.4); margin-top: 8px; padding-top: 8px; }
+    .toggle-btn { font-size: 0.7rem; padding: 2px 8px; border-radius: 4px; background: rgba(31,41,55,0.6); white-space: nowrap; }
+    .toggle-btn:hover { background: rgba(55,65,81,0.8); }
+  </style>
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen">
+  <div class="flex flex-col h-screen">
+    <!-- Header -->
+    <header class="bg-gray-800 border-b border-gray-700 px-6 py-3 flex items-center justify-between">
+      <h1 class="text-lg font-bold text-blue-400 flex items-center gap-2">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/>
+        </svg>
+        Claude Code 会话历史查看器
+      </h1>
+      <div class="text-xs text-gray-500">端口: 23825</div>
+    </header>
+
+    <!-- Selection Bar -->
+    <div class="bg-gray-850 border-b border-gray-700 px-6 py-2 flex items-center gap-4 flex-wrap">
+      <div class="flex items-center gap-2">
+        <label class="text-xs text-gray-400">项目:</label>
+        <select id="projectSelect" class="bg-gray-700 border border-gray-600 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+          <option value="">选择项目...</option>
+        </select>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <label class="text-xs text-gray-400">会话:</label>
+        <select id="sessionSelect" class="bg-gray-700 border border-gray-600 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" disabled>
+          <option value="">选择会话...</option>
+        </select>
+      </div>
+
+      <button id="loadSessionBtn" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-1.5 rounded text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+        加载会话
+      </button>
+
+      <div class="flex-1"></div>
+
+      <div class="flex items-center gap-2">
+        <label class="text-xs text-gray-400">筛选:</label>
+        <select id="filterSelect" class="bg-gray-700 border border-gray-600 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+          <option value="all">全部</option>
+          <option value="user">用户</option>
+          <option value="assistant">助手</option>
+          <option value="system">系统</option>
+          <option value="attachment">附件</option>
+        </select>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <input type="text" id="searchInput" placeholder="搜索消息..."
+               class="bg-gray-700 border border-gray-600 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 w-44">
+      </div>
+    </div>
+
+    <!-- Main Content -->
+    <div class="flex-1 flex overflow-hidden min-h-0">
+      <!-- Left Panel - Chat View -->
+      <div id="leftPanel" class="flex-1 flex flex-col overflow-hidden bg-gray-900 min-w-0" style="flex-basis:50%;">
+        <div id="messagesContainer" class="flex-1 overflow-y-auto chat-container p-4 space-y-3">
+          <!-- Empty State -->
+          <div id="emptyState" class="flex flex-col items-center justify-center h-full text-gray-500">
+            <svg class="w-20 h-20 mb-4 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/>
+            </svg>
+            <p class="text-lg">选择一个项目和一个会话</p>
+            <p class="text-sm mt-2 text-gray-600">会话历史将显示在这里</p>
+          </div>
+
+          <!-- Loading State -->
+          <div id="loadingState" class="hidden flex flex-col items-center justify-center h-full">
+            <div class="loading-spinner mb-4"></div>
+            <p class="text-gray-400">正在加载会话...</p>
+          </div>
+
+          <!-- Messages List -->
+          <div id="messagesList" class="hidden space-y-4"></div>
+        </div>
+      </div>
+
+      <!-- Resizer -->
+      <div id="resizer" class="resizer hidden md:block"></div>
+
+      <!-- Right Panel - Detail View -->
+      <div id="rightPanel" class="border-l border-gray-700 flex flex-col bg-gray-850 hidden min-w-0" style="flex-basis:50%;">
+        <!-- Breadcrumb -->
+        <div class="bg-gray-800 border-b border-gray-700 px-4 py-2 flex items-center">
+          <button id="backBtn" class="text-blue-400 hover:text-blue-300 mr-3 hidden shrink-0" title="返回">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
+            </svg>
+          </button>
+          <nav id="breadcrumb" class="breadcrumb-bar flex items-center text-sm space-x-1 flex-1 min-w-0">
+            <span class="text-gray-400">详情面板</span>
+          </nav>
+        </div>
+
+        <!-- Detail Content -->
+        <div id="detailContent" class="flex-1 overflow-y-auto p-4 min-w-0">
+          <div id="detailEmpty" class="flex flex-col items-center justify-center h-full text-gray-500">
+            <svg class="w-16 h-16 mb-3 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
+            </svg>
+            <p class="text-sm">点击 Workflow 或 Subagent 卡片查看详情</p>
+          </div>
+
+          <div id="detailLoading" class="hidden flex flex-col items-center justify-center h-full">
+            <div class="loading-spinner mb-3" style="width:28px;height:28px;"></div>
+            <p class="text-gray-400 text-sm">加载中...</p>
+          </div>
+
+          <div id="detailContentInner" class="hidden space-y-4 min-w-0"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-4 right-4 bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 shadow-lg transform translate-y-20 opacity-0 transition-all duration-300 z-50">
+    <p id="toastMessage" class="text-sm"></p>
+  </div>
+
+  <script>
+    // ========== State ==========
+    const state = {
+      projects: [],
+      sessions: [],
+      currentProject: null,
+      currentSession: null,
+      messages: [],
+      workflows: [],
+      subagents: [],
+      detailStack: [],
+      filter: 'all',
+      search: ''
+    };
+
+    // ========== DOM Elements ==========
+    const $ = id => document.getElementById(id);
+    const el = {
+      projectSelect: $('projectSelect'),
+      sessionSelect: $('sessionSelect'),
+      loadSessionBtn: $('loadSessionBtn'),
+      filterSelect: $('filterSelect'),
+      searchInput: $('searchInput'),
+      messagesContainer: $('messagesContainer'),
+      emptyState: $('emptyState'),
+      loadingState: $('loadingState'),
+      messagesList: $('messagesList'),
+      leftPanel: $('leftPanel'),
+      rightPanel: $('rightPanel'),
+      resizer: $('resizer'),
+      breadcrumb: $('breadcrumb'),
+      backBtn: $('backBtn'),
+      detailContent: $('detailContent'),
+      detailEmpty: $('detailEmpty'),
+      detailLoading: $('detailLoading'),
+      detailContentInner: $('detailContentInner'),
+      toast: $('toast'),
+      toastMessage: $('toastMessage')
+    };
+
+    // ========== API Functions ==========
+    async function api(url) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.json();
+      } catch (err) {
+        console.error('API Error:', url, err);
+        showToast(`加载失败: ${err.message}`, 'error');
+        return null;
+      }
+    }
+
+    async function fetchProjects() {
+      return await api('/api/projects');
+    }
+
+    async function fetchSessions(projectName) {
+      return await api(`/api/projects/${encodeURIComponent(projectName)}/sessions`);
+    }
+
+    async function fetchSessionMain(sessionId) {
+      return await api(`/api/sessions/${sessionId}/main`);
+    }
+
+    async function fetchWorkflows(sessionId) {
+      return await api(`/api/sessions/${sessionId}/workflows`);
+    }
+
+    async function fetchSubagents(sessionId) {
+      return await api(`/api/sessions/${sessionId}/subagents`);
+    }
+
+    async function fetchWorkflowDetail(sessionId, wfId) {
+      return await api(`/api/sessions/${sessionId}/workflow/${wfId}`);
+    }
+
+    async function fetchWorkflowSubagents(sessionId, wfId) {
+      return await api(`/api/sessions/${sessionId}/workflow/${wfId}/subagents`);
+    }
+
+    async function fetchWorkflowSubagent(sessionId, wfId, agentId) {
+      return await api(`/api/sessions/${sessionId}/workflow/${wfId}/subagent/${agentId}`);
+    }
+
+    async function fetchWorkflowDetailByToolId(sessionId, toolCallId) {
+      return await api(`/api/sessions/${sessionId}/tool-call-workflow?toolCallId=${toolCallId}`);
+    }
+
+    async function fetchSubagentByToolId(sessionId, toolCallId) {
+      return await api(`/api/sessions/${sessionId}/tool-call-subagent?toolCallId=${toolCallId}`);
+    }
+
+    async function fetchSubagent(sessionId, agentId) {
+      return await api(`/api/sessions/${sessionId}/subagent/${agentId}`);
+    }
+
+    // ========== Utilities ==========
+    function showToast(msg, type = 'info') {
+      el.toastMessage.textContent = msg;
+      const colors = {
+        error: 'bg-red-900 border-red-700 text-red-200',
+        success: 'bg-green-900 border-green-700 text-green-200',
+        info: 'bg-gray-800 border-gray-700 text-gray-200'
+      };
+      el.toast.className = `fixed bottom-4 right-4 px-4 py-3 rounded-lg shadow-lg transition-all duration-300 transform z-50 ${colors[type] || colors.info}`;
+      el.toast.style.transform = 'translateY(0)';
+      el.toast.style.opacity = '1';
+      setTimeout(() => {
+        el.toast.style.transform = 'translateY(20px)';
+        el.toast.style.opacity = '0';
+      }, 3000);
+    }
+
+    function formatTs(ts) {
+      if (!ts) return '';
+      try {
+        return new Date(ts).toLocaleString('zh-CN', {
+          month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', second: '2-digit'
+        });
+      } catch { return ts; }
+    }
+
+    function fmtDur(ms) {
+      if (!ms) return '';
+      if (ms < 1000) return `${ms}ms`;
+      if (ms < 60000) return `${(ms/1000).toFixed(1)}s`;
+      if (ms < 3600000) return `${Math.floor(ms/60000)}m ${Math.round((ms%60000)/1000)}s`;
+      return `${Math.floor(ms/3600000)}h ${Math.floor((ms%3600000)/60000)}m`;
+    }
+
+    function escapeHtml(str) {
+      if (str == null) return '';
+      const div = document.createElement('div');
+      div.textContent = String(str);
+      return div.innerHTML;
+    }
+
+    // NOTE: We intentionally avoid truncating tool parameters / results with ellipsis.
+    // truncate() is kept only for non-critical summaries (attachment chips etc.), never for tool JSON.
+    function truncate(str, len = 200) {
+      if (!str) return '';
+      str = String(str);
+      return str.length > len ? str.substring(0, len) + '...' : str;
+    }
+
+    function getToolIcon(name) {
+      const n = (name || '').toLowerCase();
+      if (n.includes('read') || n.includes('file')) return '📄';
+      if (n.includes('write') || n.includes('create')) return '✏️';
+      if (n.includes('bash') || n.includes('shell') || n.includes('exec')) return '💻';
+      if (n.includes('workflow')) return '⚙️';
+      if (n.includes('agent') || n.includes('task')) return '🤖';
+      if (n.includes('search') || n.includes('web')) return '🔍';
+      if (n.includes('edit')) return '🔧';
+      if (n.includes('glob')) return '📁';
+      if (n.includes('skill')) return '🎯';
+      return '🔧';
+    }
+
+    // ========== JSON Syntax Highlighting ==========
+    // Renders a value as pretty-printed, colorized JSON. Recurses into objects/arrays.
+    // Used for tool parameters, tool results, and workflow metadata/results.
+    function syntaxHighlight(obj, indent = 0) {
+      if (obj === null) return '<span class="json-null">null</span>';
+      if (typeof obj === 'boolean') return `<span class="json-boolean">${obj}</span>`;
+      if (typeof obj === 'number') return `<span class="json-number">${obj}</span>`;
+      if (typeof obj === 'string') return `<span class="json-string">"${escapeHtml(obj)}"</span>`;
+      if (Array.isArray(obj)) {
+        if (obj.length === 0) return '[]';
+        const items = obj.map(v => syntaxHighlight(v, indent + 2)).join(',\n' + ' '.repeat(indent + 2));
+        return `[\n${' '.repeat(indent + 2)}${items}\n${' '.repeat(indent)}]`;
+      }
+      if (typeof obj === 'object') {
+        const keys = Object.keys(obj);
+        if (keys.length === 0) return '{}';
+        const items = keys.map(k => {
+          const v = obj[k];
+          const vStr = (v === null || typeof v !== 'object') ? syntaxHighlight(v) : syntaxHighlight(v, indent + 2);
+          return `<span class="json-key">"${escapeHtml(k)}"</span>: ${vStr}`;
+        }).join(',\n' + ' '.repeat(indent + 2));
+        return `{\n${' '.repeat(indent + 2)}${items}\n${' '.repeat(indent)}}`;
+      }
+      return escapeHtml(String(obj));
+    }
+
+    // Recursively unwrap JSON-encoded strings: when a string value itself contains
+    // valid JSON (e.g. tool results often look like {"result":"{\\"success\\":true,...}"}),
+    // parse it so we can pretty-print the real structure underneath.
+    function deepParseJson(value) {
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+            (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+          try {
+            const parsed = JSON.parse(trimmed);
+            return deepParseJson(parsed);
+          } catch (e) {
+            return value;
+          }
+        }
+        return value;
+      }
+      if (Array.isArray(value)) return value.map(deepParseJson);
+      if (value && typeof value === 'object') {
+        const out = {};
+        for (const k of Object.keys(value)) out[k] = deepParseJson(value[k]);
+        return out;
+      }
+      return value;
+    }
+
+    // Render an arbitrary value (string / object / array) as highlighted JSON when possible,
+    // otherwise as escaped plain text. Strings that embed JSON are unwrapped via deepParseJson.
+    function renderJsonValue(value) {
+      const deep = deepParseJson(value);
+      if (typeof deep === 'string') {
+        // Not JSON (after deep parse) — show as plain text, fully, no truncation.
+        return `<pre class="text-xs text-gray-300 whitespace-pre-wrap">${escapeHtml(deep)}</pre>`;
+      }
+      return `<div class="code-block">${syntaxHighlight(deep)}</div>`;
+    }
+
+    // Normalize a tool_result block's content (string OR array of {type,text}) to a single string.
+    function toolResultContentToString(content) {
+      if (content == null) return '';
+      if (Array.isArray(content)) {
+        return content.map(b => {
+          if (b == null) return '';
+          if (typeof b === 'string') return b;
+          if (typeof b.text === 'string') return b.text;
+          if (b.type === 'image') return '[图片]';
+          return JSON.stringify(b);
+        }).join('\n');
+      }
+      if (typeof content === 'string') return content;
+      try { return JSON.stringify(content); } catch { return String(content); }
+    }
+
+    // ========== Tool result indexing ==========
+    // Build a map tool_use_id -> tool_result block by scanning all messages once.
+    // Lets us merge a tool_result into the tool_use card that produced it (same call id).
+    function buildToolResultMap(messages) {
+      const map = {};
+      for (const m of messages || []) {
+        if (m.type === 'user' && m.message && Array.isArray(m.message.content)) {
+          for (const b of m.message.content) {
+            if (b && b.type === 'tool_result' && b.tool_use_id) {
+              map[b.tool_use_id] = b;
+            }
+          }
+        }
+      }
+      return map;
+    }
+
+    // ========== Message Rendering ==========
+    function renderMessages() {
+      let msgs = state.messages;
+
+      // Filter
+      if (state.filter !== 'all') {
+        msgs = msgs.filter(m => {
+          if (state.filter === 'user') return m.type === 'user';
+          if (state.filter === 'assistant') return m.type === 'assistant';
+          if (state.filter === 'system') return ['system', 'last-prompt', 'agent-setting', 'mode', 'permission-mode', 'queue-operation'].includes(m.type);
+          if (state.filter === 'attachment') return m.type === 'attachment';
+          return true;
+        });
+      }
+
+      // Search
+      if (state.search) {
+        const s = state.search.toLowerCase();
+        msgs = msgs.filter(m => {
+          const str = JSON.stringify(m).toLowerCase();
+          return str.includes(s);
+        });
+      }
+
+      // Build tool_use_id -> tool_result map so tool cards can merge their result.
+      const resultMap = buildToolResultMap(msgs);
+      const mergedIds = new Set(); // tool_use_ids whose result got merged into a card
+
+      el.messagesList.innerHTML = '';
+      const frag = document.createDocumentFragment();
+      msgs.forEach((msg, idx) => {
+        const div = createMessageElement(msg, idx, resultMap, mergedIds);
+        if (div) frag.appendChild(div);
+      });
+      el.messagesList.appendChild(frag);
+
+      // Drill-down on drillable tool cards is handled by delegated listener attached in init().
+      el.loadingState.classList.add('hidden');
+      el.messagesList.classList.remove('hidden');
+      el.messagesContainer.scrollTop = el.messagesContainer.scrollHeight;
+    }
+
+    function createMessageElement(msg, index, resultMap, mergedIds) {
+      const type = msg.type || 'unknown';
+
+      // Create container
+      const container = document.createElement('div');
+      container.className = 'content-block';
+      container.dataset.index = index;
+
+      // Determine styling based on type
+      let bubbleBg, align, label, labelColor, borderColor = '';
+
+      switch (type) {
+        case 'user':
+          bubbleBg = 'bg-green-800/80 border-green-700';
+          align = 'ml-auto';
+          label = '用户';
+          labelColor = 'text-green-400';
+          borderColor = 'border-l-4';
+          break;
+        case 'assistant':
+          bubbleBg = 'bg-blue-900/80 border-blue-700';
+          align = 'mr-auto';
+          label = '助手';
+          labelColor = 'text-blue-400';
+          borderColor = 'border-l-4';
+          break;
+        case 'attachment':
+          bubbleBg = 'bg-purple-900/60 border-purple-700';
+          align = 'mx-auto';
+          label = getAttachmentLabel(msg);
+          labelColor = 'text-purple-400';
+          borderColor = 'border-l-4';
+          break;
+        case 'system':
+        case 'last-prompt':
+        case 'agent-setting':
+        case 'mode':
+        case 'permission-mode':
+        case 'queue-operation':
+        case 'file-history-snapshot':
+          bubbleBg = 'bg-gray-800/60 border-gray-600';
+          align = 'mx-auto';
+          label = getSystemLabel(msg);
+          labelColor = 'text-gray-400';
+          borderColor = 'border-l-4';
+          break;
+        default:
+          bubbleBg = 'bg-gray-800/60 border-gray-600';
+          align = 'mx-auto';
+          label = type;
+          labelColor = 'text-gray-400';
+          borderColor = 'border-l-4';
+      }
+
+      // Build inner content
+      let bodyHtml = '';
+
+      // Main message content
+      if (msg.message) {
+        const m = msg.message;
+        if (m.content) {
+          if (Array.isArray(m.content)) {
+            bodyHtml += m.content.map(block => renderContentBlock(block, msg, resultMap, mergedIds)).join('');
+          } else if (typeof m.content === 'string') {
+            bodyHtml += `<div class="text-sm text-gray-100 whitespace-pre-wrap mb-2">${escapeHtml(m.content)}</div>`;
+          }
+        }
+        // Token usage (assistant messages only)
+        if (m.usage) {
+          const u = m.usage;
+          bodyHtml += `<div class="flex flex-wrap gap-1 mt-2 pt-2 border-t border-gray-700/50">
+            ${u.input_tokens != null ? `<span class="chip bg-gray-700 text-gray-300">输入: ${u.input_tokens.toLocaleString()}</span>` : ''}
+            ${u.output_tokens != null ? `<span class="chip bg-gray-700 text-gray-300">输出: ${u.output_tokens.toLocaleString()}</span>` : ''}
+            ${u.cache_read_input_tokens != null ? `<span class="chip bg-yellow-900/50 text-yellow-400">缓存读: ${u.cache_read_input_tokens.toLocaleString()}</span>` : ''}
+            ${u.cache_creation_input_tokens != null ? `<span class="chip bg-orange-900/50 text-orange-400">缓存创: ${u.cache_creation_input_tokens.toLocaleString()}</span>` : ''}
+          </div>`;
+        }
+      }
+
+      // If this is a user message that only carried tool_result(s), and those results
+      // were merged into their tool_use cards, the body is empty -> skip rendering the bubble.
+      if (type === 'user' && bodyHtml.trim() === '') {
+        return null;
+      }
+
+      // Attachment content
+      if (msg.attachment) {
+        const a = msg.attachment;
+        if (a.type === 'skill_listing' && a.content) {
+          const skills = a.content.split('\n').filter(s => s.trim());
+          bodyHtml += `<div class="text-xs text-gray-400 mt-2">
+            <div class="font-medium text-purple-400 mb-1">技能列表 (${a.skillCount || skills.length})</div>
+            <div class="flex flex-wrap gap-1">
+              ${skills.slice(0, 10).map(s => `<span class="chip bg-purple-900/50 text-purple-300">${escapeHtml(s.split(':')[0].trim())}</span>`).join('')}
+              ${skills.length > 10 ? `<span class="chip bg-gray-700 text-gray-400">+${skills.length - 10}</span>` : ''}
+            </div>
+          </div>`;
+        } else if (a.type === 'goal_status') {
+          bodyHtml += `<div class="text-xs text-yellow-400 mt-2 p-2 bg-yellow-900/30 rounded">
+            目标状态: ${escapeHtml(a.met ? '已达成' : '未达成')} - ${escapeHtml(truncate(a.condition, 100))}
+          </div>`;
+        } else if (a.content != null) {
+          // Generic attachment content: render strings as text, objects/arrays as formatted JSON.
+          // Avoids "[object Object]" when content is structured. No ellipsis truncation.
+          const rendered = (typeof a.content === 'object')
+            ? renderJsonValue(a.content)
+            : `<pre class="text-xs text-gray-300 whitespace-pre-wrap">${escapeHtml(String(a.content))}</pre>`;
+          bodyHtml += `<div class="mt-2 p-2 bg-gray-900/50 rounded">${rendered}</div>`;
+        }
+      }
+
+      // Meta chips
+      let metaChips = '';
+      if (msg.timestamp) {
+        metaChips += `<span class="chip bg-gray-700/50 text-gray-400">${formatTs(msg.timestamp)}</span>`;
+      }
+      if (msg.userType) {
+        metaChips += `<span class="chip bg-blue-900/50 text-blue-300">${escapeHtml(msg.userType)}</span>`;
+      }
+      if (msg.entrypoint) {
+        metaChips += `<span class="chip bg-gray-700/50 text-gray-400">${escapeHtml(msg.entrypoint)}</span>`;
+      }
+      if (msg.version) {
+        metaChips += `<span class="chip bg-gray-700/50 text-gray-400">v${escapeHtml(msg.version)}</span>`;
+      }
+      if (msg.attributionSkill) {
+        metaChips += `<span class="chip bg-purple-900/50 text-purple-300">${escapeHtml(msg.attributionSkill)}</span>`;
+      }
+      if (msg.model) {
+        metaChips += `<span class="chip bg-indigo-900/50 text-indigo-300">${escapeHtml(msg.model)}</span>`;
+      }
+
+      // Special treatment for system messages
+      if (['system', 'last-prompt', 'agent-setting', 'mode', 'permission-mode', 'queue-operation'].includes(type)) {
+        container.innerHTML = `
+          <div class="${bubbleBg} ${borderColor} border-gray-600 rounded-lg p-3 ${align} max-w-xl">
+            <div class="flex items-center gap-2 mb-2 flex-wrap">
+              <span class="${labelColor} text-xs font-medium">${label}</span>
+              ${metaChips}
+            </div>
+            <div class="text-sm text-gray-200">
+              ${renderSystemContent(msg)}
+            </div>
+          </div>
+        `;
+      } else {
+        container.innerHTML = `
+          <div class="${bubbleBg} ${borderColor} border-gray-600 rounded-lg p-4 ${align} message-bubble">
+            <div class="flex items-center gap-2 mb-3 flex-wrap">
+              <span class="${labelColor} text-xs font-bold uppercase tracking-wide">${label}</span>
+              ${metaChips}
+            </div>
+            <div class="space-y-2">
+              ${bodyHtml || `<div class="text-xs text-gray-500 italic">无内容</div>`}
+            </div>
+          </div>
+        `;
+      }
+
+      return container;
+    }
+
+    function getAttachmentLabel(msg) {
+      const a = msg.attachment;
+      if (!a) return '附件';
+      switch (a.type) {
+        case 'skill_listing': return '技能列表';
+        case 'goal_status': return '目标状态';
+        case 'hook_success': return `Hook: ${a.hookName || ''}`;
+        default: return a.type || '附件';
+      }
+    }
+
+    function getSystemLabel(msg) {
+      switch (msg.type) {
+        case 'last-prompt': return '最新输入';
+        case 'agent-setting': return `设置: ${msg.agentSetting || ''}`;
+        case 'mode': return `模式: ${msg.mode || ''}`;
+        case 'permission-mode': return `权限: ${msg.permissionMode || ''}`;
+        case 'queue-operation': return '队列操作';
+        case 'file-history-snapshot': return '文件历史';
+        default: return msg.type || '系统';
+      }
+    }
+
+    function renderSystemContent(msg) {
+      if (msg.message) {
+        return `<div class="whitespace-pre-wrap text-xs">${escapeHtml(truncate(msg.message, 500))}</div>`;
+      }
+      if (msg.agentSetting) return `<span class="text-xs">${escapeHtml(msg.agentSetting)}</span>`;
+      if (msg.mode) return `<span class="text-xs">${escapeHtml(msg.mode)}</span>`;
+      if (msg.permissionMode) return `<span class="text-xs">${escapeHtml(msg.permissionMode)}</span>`;
+      return `<span class="text-xs text-gray-500">${escapeHtml(JSON.stringify(msg).substring(0, 200))}</span>`;
+    }
+
+    function renderContentBlock(block, parentMsg, resultMap, mergedIds) {
+      const type = block.type || 'unknown';
+
+      switch (type) {
+        case 'thinking':
+          return renderThinkingBlock(block);
+        case 'text':
+          return `<div class="text-sm text-gray-100 whitespace-pre-wrap">${escapeHtml(block.text || '')}</div>`;
+        case 'tool_use':
+          return renderToolUseBlock(block, parentMsg, resultMap, mergedIds);
+        case 'tool_result':
+          // Results are merged into their tool_use card. Only render standalone if the
+          // matching tool_use was not rendered in this pass (e.g. result without a call).
+          if (mergedIds && block.tool_use_id && mergedIds.has(block.tool_use_id)) {
+            return '';
+          }
+          return renderToolResultBlock(block);
+        case 'image':
+          return `<div class="text-xs text-gray-400">[图片]</div>`;
+        default:
+          return `<div class="text-xs text-gray-500 bg-gray-900/50 p-2 rounded">${escapeHtml(JSON.stringify(block, null, 2))}</div>`;
+      }
+    }
+
+    function renderThinkingBlock(block) {
+      const content = block.thinking || block.text || '';
+      const id = `think-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+
+      return `
+        <div class="bg-gray-950/80 rounded p-3 my-2 border border-gray-800">
+          <button onclick="toggleThinking('${id}')" class="text-xs text-gray-500 hover:text-gray-400 flex items-center gap-1 mb-1">
+            <span id="${id}-icon" class="text-blue-400">▶</span>
+            <span>💭 思考过程</span>
+          </button>
+          <div id="${id}" class="thinking-content text-gray-400 hidden mt-2 pt-2 border-t border-gray-800">
+${escapeHtml(content)}
+          </div>
+        </div>
+      `;
+    }
+
+    window.toggleThinking = function(id) {
+      const content = document.getElementById(id);
+      const icon = document.getElementById(`${id}-icon`);
+      if (!content || !icon) return;
+      if (content.classList.contains('hidden')) {
+        content.classList.remove('hidden');
+        icon.textContent = '▼';
+      } else {
+        content.classList.add('hidden');
+        icon.textContent = '▶';
+      }
+    };
+
+    // Certain tools have a "primary" parameter worth showing in the collapsed summary
+    // without needing to expand. e.g. execute_gis_tool -> tool_name.
+    function getToolPrimaryParam(toolName, input) {
+      if (!input || typeof input !== 'object') return null;
+      // Always prefer an explicit tool_name if present (ArcGIS execute_gis_tool etc.)
+      if (input.tool_name) return { label: 'tool_name', value: String(input.tool_name) };
+      // Common command-oriented tools
+      if (input.command) return { label: 'command', value: String(input.command) };
+      if (input.cmd) return { label: 'cmd', value: String(input.cmd) };
+      if (input.pattern != null) return { label: 'pattern', value: String(input.pattern) };
+      if (input.path) return { label: 'path', value: String(input.path) };
+      if (input.file_path) return { label: 'file_path', value: String(input.file_path) };
+      if (input.prompt) return { label: 'prompt', value: String(input.prompt) };
+      return null;
+    }
+
+    function renderToolUseBlock(block, parentMsg, resultMap, mergedIds) {
+      const toolName = block.name || 'unknown';
+      const toolId = block.id || '';
+      const input = block.input || {};
+
+      // Look up the matching tool_result (if any) and mark it merged so the bare
+      // result block in the following user message is not rendered separately.
+      const result = (resultMap && toolId && resultMap[toolId]) || null;
+      if (result && mergedIds) mergedIds.add(toolId);
+
+      // Determine card style + drillability
+      const isWorkflow = toolName.toLowerCase() === 'workflow';
+      // Only the dedicated "Agent" tool is drillable. Sub-agents spawned via TaskUpdate /
+      // TaskCreate (the TodoWrite-style task tracker) are NOT, and must render as plain
+      // tool cards with their own params/results. (Names that merely contain "agent" or
+      // "task" are excluded on purpose — e.g. TaskUpdate, TaskCreate.)
+      const isAgent = toolName === 'Agent';
+
+      let cardClass = 'bg-gray-800/80 border-gray-700';
+      let borderClass = 'border';
+      let drillable = false;
+
+      if (isWorkflow) {
+        cardClass = 'bg-orange-900/40 border-orange-700';
+        borderClass = 'border-2';
+        if (toolId) drillable = true;
+      } else if (isAgent) {
+        cardClass = 'bg-purple-900/40 border-purple-700';
+        borderClass = 'border-2';
+        if (toolId) drillable = true;
+      }
+
+      // Status from result
+      let statusBadge = '';
+      if (result) {
+        const isError = result.is_error === true;
+        statusBadge = `<span class="chip ${isError ? 'bg-red-800 text-red-100' : 'bg-green-800 text-green-100'}">${isError ? '✗ 失败' : '✓ 成功'}</span>`;
+      } else {
+        statusBadge = `<span class="chip bg-gray-700 text-gray-400">⏳ 待执行</span>`;
+      }
+
+      // Collapsed summary: primary param shown fully (no truncation) without expanding.
+      const primary = getToolPrimaryParam(toolName, input);
+      const summaryHtml = primary
+        ? `<div class="text-xs text-gray-400 mt-1 break-all"><span class="text-gray-500">${escapeHtml(primary.label)}:</span> <span class="text-gray-300">${escapeHtml(primary.value)}</span></div>`
+        : '';
+
+      // Params section (collapsed) — full formatted JSON, no truncation, no [object Object].
+      const hasParams = input && Object.keys(input).length > 0;
+      const paramsHtml = hasParams
+        ? `<div data-section="params" class="tool-section hidden"><div class="text-xs text-gray-500 mb-1">参数:</div>${renderJsonValue(input)}</div>`
+        : '';
+
+      // Result section (collapsed) — full formatted JSON with nested-JSON unwrapping + highlight.
+      const resultHtml = result
+        ? `<div data-section="result" class="tool-section hidden"><div class="text-xs text-gray-500 mb-1">结果:</div>${renderJsonValue(toolResultContentToString(result.content))}</div>`
+        : '';
+
+      const drillableAttr = drillable ? ` data-toolcallid="${escapeHtml(toolId)}" data-tooltype="${isWorkflow ? 'workflow' : 'agent'}"` : '';
+
+      return `
+        <div class="tool-card ${cardClass} ${borderClass} rounded-lg p-3 my-2"${drillable ? ' style="cursor:pointer"' : ''}${drillableAttr}>
+          <div class="flex items-start gap-2">
+            <span class="text-lg shrink-0">${getToolIcon(toolName)}</span>
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-mono text-sm text-gray-200 font-medium break-all">${escapeHtml(toolName)}</span>
+                ${statusBadge}
+              </div>
+              ${summaryHtml}
+              <div class="flex items-center gap-1.5 flex-wrap mt-2">
+                ${hasParams ? `<button type="button" data-toggle="params" class="toggle-btn text-blue-300 hover:text-blue-200 ml-auto">📋 参数 ▶</button>` : ''}
+                ${result ? `<button type="button" data-toggle="result" class="toggle-btn text-green-300 hover:text-green-200">📄 结果 ▶</button>` : ''}
+                ${drillable ? `<button type="button" data-drill="1" class="toggle-btn text-orange-300 hover:text-orange-200">${isWorkflow ? '⚙️ 查看 Workflow' : '🤖 查看 Agent'} →</button>` : ''}
+              </div>
+            </div>
+          </div>
+          ${paramsHtml}
+          ${resultHtml}
+        </div>
+      `;
+    }
+
+    // Standalone tool_result fallback (only used when there is no matching tool_use in the pass).
+    // Collapsed by default; click to expand the formatted JSON. No preview/full duplication.
+    function renderToolResultBlock(block) {
+      const id = `tr-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
+      const isError = block.is_error === true;
+      const statusChip = `<span class="chip ${isError ? 'bg-red-800 text-red-100' : 'bg-green-800 text-green-100'}">${isError ? '✗ 失败' : '✓ 成功'}</span>`;
+      const contentStr = toolResultContentToString(block.content);
+
+      return `
+        <div class="bg-gray-950/80 rounded p-3 my-2 ml-4 border-l-2 border-gray-600">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs text-gray-500">工具结果</span>
+            ${statusChip}
+            <button type="button" data-toggle="result" data-target="${id}" class="toggle-btn text-green-300 hover:text-green-200 ml-auto">📄 展开结果 ▶</button>
+          </div>
+          <div id="${id}" data-section="result" class="tool-section hidden mt-2">${renderJsonValue(contentStr)}</div>
+        </div>
+      `;
+    }
+
+    // Toggle a [data-toggle] section. Works for:
+    //   - tool cards: section lives inside the closest .tool-card
+    //   - standalone result fallback: section located by id via data-target
+    //   - workflow detail toggles (wf-script / wf-result): section is a sibling further up
+    function toggleToolSection(btn) {
+      const sectionName = btn.dataset.toggle;
+      if (!sectionName) return;
+
+      let target = null;
+      const card = btn.closest('.tool-card');
+      if (card) target = card.querySelector(`[data-section="${sectionName}"]`);
+      if (!target && btn.dataset.target) target = document.getElementById(btn.dataset.target);
+      if (!target) {
+        // Walk up ancestors until we find the block holding the matching section.
+        let node = btn.parentElement;
+        while (node && node !== document.body) {
+          const found = node.querySelector(`[data-section="${sectionName}"]`);
+          if (found) { target = found; break; }
+          node = node.parentElement;
+        }
+      }
+      if (!target) return;
+
+      const hidden = target.classList.toggle('hidden');
+      if (sectionName === 'params') {
+        btn.textContent = hidden ? '📋 参数 ▶' : '📋 参数 ▼';
+      } else if (sectionName === 'result') {
+        btn.textContent = hidden ? '📄 结果 ▶' : '📄 结果 ▼';
+      } else {
+        // Generic toggle (wf-script, wf-result, standalone): flip the trailing triangle.
+        btn.textContent = hidden
+          ? btn.textContent.replace('▼', '▶')
+          : btn.textContent.replace('▶', '▼');
+      }
+    }
+    window.toggleToolSection = toggleToolSection;
+
+    // ========== Drill-down Functions ==========
+    // Full agent display name for breadcrumb/cards: agentType (if known) + full agent id.
+    // Never truncated — breadcrumb must show every part in full (req #6).
+    function agentDisplayName(agentId, meta) {
+      const id = agentId || '';
+      const t = meta && meta.agentType ? meta.agentType : 'Agent';
+      return `${t} · ${id}`;
+    }
+
+    window.viewWorkflowByToolCall = async function(toolCallId) {
+      if (!state.currentSession) return;
+      showDetailPanel();
+      el.detailEmpty.classList.add('hidden');
+      el.detailContentInner.classList.add('hidden');
+      el.detailLoading.classList.remove('hidden');
+
+      const result = await fetchWorkflowDetailByToolId(state.currentSession.uuid, toolCallId);
+      if (result && result.workflow) {
+        const wf = result.workflow;
+        // Entry from the main session is a fresh top-level drill: replace any existing
+        // stack so repeated clicks don't accumulate duplicate breadcrumb entries.
+        pushStack({ type: 'workflow', name: wf.workflowName ? `${wf.workflowName} · ${result.wfId}` : result.wfId, data: wf, wfId: result.wfId }, true);
+        renderWorkflowDetail(wf, result.wfId);
+      } else {
+        el.detailLoading.classList.add('hidden');
+        showToast('未找到 Workflow 信息', 'error');
+      }
+    };
+
+    window.viewSubagentByToolCall = async function(toolCallId) {
+      if (!state.currentSession) return;
+      showDetailPanel();
+      el.detailEmpty.classList.add('hidden');
+      el.detailContentInner.classList.add('hidden');
+      el.detailLoading.classList.remove('hidden');
+
+      const result = await fetchSubagentByToolId(state.currentSession.uuid, toolCallId);
+      if (result && result.events) {
+        // Top-level drill from the main session: replace the stack (see viewWorkflowByToolCall).
+        pushStack({ type: 'subagent', name: agentDisplayName(result.agentId, result.meta), data: result.events, agentId: result.agentId, meta: result.meta }, true);
+        renderSubagentDetail(result.events, result.agentId, result.meta);
+      } else {
+        el.detailLoading.classList.add('hidden');
+        showToast('未找到 Subagent 信息', 'error');
+      }
+    };
+
+    window.viewWorkflow = async function(wfId) {
+      if (!state.currentSession) return;
+      showDetailPanel();
+      el.detailEmpty.classList.add('hidden');
+      el.detailContentInner.classList.add('hidden');
+      el.detailLoading.classList.remove('hidden');
+
+      const workflow = await fetchWorkflowDetail(state.currentSession.uuid, wfId);
+      if (workflow) {
+        // Entry from the right-panel home list is also a top-level drill: replace the stack.
+        pushStack({ type: 'workflow', name: workflow.workflowName ? `${workflow.workflowName} · ${wfId}` : wfId, data: workflow, wfId }, true);
+        renderWorkflowDetail(workflow, wfId);
+      }
+
+      el.detailLoading.classList.add('hidden');
+    };
+
+    window.viewWorkflowSubagent = async function(wfId, agentId) {
+      if (!state.currentSession) return;
+      // Normalize wfId: strip leading wf_ if present (router re-adds it)
+      const normWfId = (wfId || '').replace(/^wf_/, '');
+      el.detailLoading.classList.remove('hidden');
+      el.detailContentInner.classList.add('hidden');
+
+      const result = await fetchWorkflowSubagent(state.currentSession.uuid, normWfId, agentId);
+      if (result && result.events) {
+        pushStack({ type: 'subagent', name: agentDisplayName(agentId, result.meta), data: result.events, agentId, meta: result.meta });
+        renderSubagentDetail(result.events, agentId, result.meta);
+      }
+
+      el.detailLoading.classList.add('hidden');
+    };
+
+    // ========== Detail Panel ==========
+    function showDetailPanel() {
+      el.rightPanel.classList.remove('hidden');
+      el.resizer.classList.remove('hidden');
+    }
+
+    function pushStack(item, replace = false) {
+      // replace=true (top-level drill from main session / home list) resets the stack so
+      // repeated entries can't accumulate duplicate breadcrumb segments.
+      if (replace) {
+        state.detailStack = [];
+      }
+      state.detailStack.push(item);
+      el.backBtn.classList.remove('hidden');
+      updateBreadcrumb();
+    }
+
+    function popStack() {
+      if (state.detailStack.length > 1) {
+        state.detailStack.pop();
+        const top = state.detailStack[state.detailStack.length - 1];
+        if (top.type === 'workflow') {
+          renderWorkflowDetail(top.data, top.wfId);
+        } else if (top.type === 'subagent') {
+          renderSubagentDetail(top.data, top.agentId, top.meta);
+        }
+      } else {
+        state.detailStack = [];
+        el.backBtn.classList.add('hidden');
+        renderMainDetail();
+      }
+      updateBreadcrumb();
+    }
+
+    function updateBreadcrumb() {
+      // Every part shown in full (req #6): 项目名 / 会话 / [Workflow | Agent | ...]
+      const items = [];
+      const proj = state.currentProject ? state.currentProject.name : '';
+      const sess = state.currentSession ? state.currentSession.uuid : '';
+      if (proj) items.push(proj);
+      if (sess) items.push(sess);
+      state.detailStack.forEach(s => items.push(s.name));
+
+      // If nothing loaded yet, show placeholder
+      if (items.length === 0) {
+        el.breadcrumb.innerHTML = `<span class="text-gray-400">详情面板</span>`;
+        return;
+      }
+
+      el.breadcrumb.innerHTML = items.map((item, i) => {
+        const isLast = i === items.length - 1;
+        const cls = isLast ? 'text-gray-200 font-medium' : 'text-gray-500';
+        return `<span class="${cls}">${escapeHtml(item)}</span>` +
+               (isLast ? '' : `<span class="text-gray-600 mx-1">/</span>`);
+      }).join('');
+    }
+
+    function renderMainDetail() {
+      el.detailLoading.classList.add('hidden');
+      el.detailEmpty.classList.add('hidden');
+      el.detailContentInner.classList.add('hidden');
+
+      if (state.workflows.length === 0 && state.subagents.length === 0) {
+        el.detailEmpty.classList.remove('hidden');
+        return;
+      }
+
+      el.detailContentInner.classList.remove('hidden');
+      el.detailContentInner.innerHTML = '';
+
+      // Workflows section
+      if (state.workflows.length > 0) {
+        el.detailContentInner.innerHTML += `
+          <div class="bg-gray-800/50 rounded-lg p-4">
+            <h3 class="text-sm font-bold text-orange-400 mb-3 flex items-center gap-2">
+              <span>⚙️</span> Workflows (${state.workflows.length})
+            </h3>
+            <div class="space-y-2" id="wfList">
+              ${state.workflows.map(wf => {
+                const wfName = wf.workflowName || wf.summary || wf.name || wf.id;
+                const statusColor = wf.status === 'completed' ? 'bg-green-700 text-green-200'
+                  : wf.status === 'failed' ? 'bg-red-700 text-red-200'
+                  : wf.status === 'running' ? 'bg-yellow-700 text-yellow-200'
+                  : 'bg-gray-700 text-gray-300';
+                return `
+                <div class="wf-card bg-orange-900/30 border border-orange-800 rounded-lg p-3 cursor-pointer hover:bg-orange-900/50 transition-colors"
+                     data-wfid="${wf.id}">
+                  <div class="font-bold text-orange-200">${escapeHtml(wfName)}</div>
+                  <div class="font-mono text-xs text-gray-500 mt-0.5">${escapeHtml(wf.id)}</div>
+                  ${wf.startTime ? `<div class="text-xs text-gray-500 mt-1">🕐 开始: ${formatTs(wf.startTime)}</div>` : ''}
+                  <div class="flex flex-wrap gap-1.5 mt-2">
+                    ${wf.phaseCount != null ? `<span class="chip bg-blue-900/60 text-blue-200">📋 ${wf.phaseCount} 阶段</span>` : ''}
+                    ${wf.agentCount != null ? `<span class="chip bg-purple-900/60 text-purple-200">🤖 ${wf.agentCount} 智能体</span>` : ''}
+                    ${wf.durationMs ? `<span class="chip bg-gray-700 text-gray-300">⏱ ${fmtDur(wf.durationMs)}</span>` : ''}
+                    ${wf.totalTokens ? `<span class="chip bg-indigo-900/60 text-indigo-200">🔢 ${wf.totalTokens.toLocaleString()} tok</span>` : ''}
+                    ${wf.totalToolCalls ? `<span class="chip bg-gray-700 text-gray-300">🔧 ${wf.totalToolCalls}</span>` : ''}
+                    ${wf.status ? `<span class="chip ${statusColor}">${escapeHtml(wf.status)}</span>` : ''}
+                  </div>
+                </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      // Subagents section
+      if (state.subagents.length > 0) {
+        el.detailContentInner.innerHTML += `
+          <div class="bg-gray-800/50 rounded-lg p-4 mt-4">
+            <h3 class="text-sm font-bold text-purple-400 mb-3 flex items-center gap-2">
+              <span>🤖</span> Subagents (${state.subagents.length})
+            </h3>
+            <div class="space-y-2" id="subagentList">
+              ${state.subagents.map(sa => {
+                const meta = sa.meta || {};
+                const agentType = meta.agentType || 'unknown';
+                const desc = meta.description;
+                return `
+                <div class="subagent-card bg-purple-900/30 border border-purple-800 rounded-lg p-3 cursor-pointer hover:bg-purple-900/50 transition-colors"
+                     data-agentid="${sa.id}">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="chip bg-purple-700 text-purple-100 font-semibold">🤖 ${escapeHtml(agentType)}</span>
+                    ${desc ? `<span class="text-xs text-gray-400 truncate">📝 ${escapeHtml(truncate(desc, 40))}</span>` : ''}
+                  </div>
+                  <div class="font-mono text-xs text-gray-500 mt-1">${escapeHtml(sa.id)}</div>
+                  ${sa.startTime ? `<div class="text-xs text-gray-500 mt-1">🕐 开始: ${formatTs(sa.startTime)}</div>` : ''}
+                </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      // Attach event listeners after rendering
+      el.detailContentInner.querySelectorAll('.wf-card').forEach(card => {
+        card.addEventListener('click', () => viewWorkflow(card.dataset.wfid));
+      });
+      el.detailContentInner.querySelectorAll('.subagent-card').forEach(card => {
+        card.addEventListener('click', () => viewSubagent(card.dataset.agentid));
+      });
+    }
+
+    window.viewSubagent = async function(agentId) {
+      if (!state.currentSession) return;
+      el.detailLoading.classList.remove('hidden');
+      el.detailContentInner.classList.add('hidden');
+
+      const result = await fetchSubagent(state.currentSession.uuid, agentId);
+      if (result && result.events) {
+        // Top-level drill from the right-panel home list: replace the stack.
+        pushStack({ type: 'subagent', name: agentDisplayName(agentId, result.meta), data: result.events, agentId, meta: result.meta }, true);
+        renderSubagentDetail(result.events, agentId, result.meta);
+      }
+
+      el.detailLoading.classList.add('hidden');
+    };
+
+    function renderWorkflowDetail(workflow, wfId) {
+      el.detailLoading.classList.add('hidden');
+      el.detailEmpty.classList.add('hidden');
+      el.detailContentInner.classList.remove('hidden');
+
+      const status = workflow.status || 'unknown';
+      const statusColors = {
+        completed: 'text-green-400 bg-green-900/50',
+        failed: 'text-red-400 bg-red-900/50',
+        running: 'text-yellow-400 bg-yellow-900/50'
+      };
+
+      // Render phase tree with nested agents
+      // Build a map: phaseIndex -> [agents]
+      const wfAgents = workflow.workflowProgress?.filter(x => x.type === 'workflow_agent') || [];
+      const phaseProgMap = {};
+      (workflow.workflowProgress || []).forEach(p => {
+        if (p.type === 'workflow_phase') phaseProgMap[p.index] = p;
+      });
+      const agentsByPhase = {};
+      const orphanAgents = [];
+      wfAgents.forEach(a => {
+        const pi = a.phaseIndex;
+        if (pi != null && phaseProgMap[pi]) {
+          if (!agentsByPhase[pi]) agentsByPhase[pi] = [];
+          agentsByPhase[pi].push(a);
+        } else {
+          orphanAgents.push(a);
+        }
+      });
+
+      const agentStateIcon = s => ({ done: '✅', error: '❌', running: '⏳', queued: '⏸', pending: '⏹' }[s] || '⏹');
+      const agentStateColor = s => ({ done: 'text-green-400', error: 'text-red-400', running: 'text-blue-400', queued: 'text-gray-500', pending: 'text-gray-600' }[s] || '');
+
+      const renderAgentItem = a => {
+        const icon = agentStateIcon(a.state);
+        const color = agentStateColor(a.state);
+        return `
+          <div class="wf-subagent-item flex items-center gap-2 text-xs py-1.5 px-2 ml-5 rounded bg-gray-900/40 cursor-pointer hover:bg-gray-800 border-l-2 border-purple-700 ${a.state === 'running' ? 'ring-1 ring-blue-600' : ''}" data-wfid="${wfId}" data-agentid="${a.agentId}">
+            <span class="${color}">${icon}</span>
+            <span class="text-purple-300 font-medium">🤖 ${escapeHtml(a.label || a.agentId || '')}</span>
+            ${a.model ? `<span class="chip bg-indigo-900/50 text-indigo-300">${escapeHtml(a.model)}</span>` : ''}
+            ${a.tokens ? `<span class="chip bg-gray-700 text-gray-400">${a.tokens.toLocaleString()} tok</span>` : ''}
+            ${a.toolCalls ? `<span class="chip bg-gray-700 text-gray-400">${a.toolCalls} tools</span>` : ''}
+            <span class="text-blue-400 ml-auto">→</span>
+          </div>
+        `;
+      };
+
+      let phaseTreeHtml = '';
+      if (workflow.phases && workflow.phases.length > 0) {
+        phaseTreeHtml = `
+          <div class="mt-4">
+            <h4 class="text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">阶段树 (${workflow.phases.length} 阶段 · ${wfAgents.length} 子智能体)</h4>
+            <div class="space-y-1">
+              ${workflow.phases.map((p, i) => {
+                const phaseIdx = i + 1;
+                const progItem = phaseProgMap[phaseIdx];
+                const state = progItem?.state || 'pending';
+                const stateIcon = agentStateIcon(state);
+                const stateColor = agentStateColor(state);
+                const phaseAgents = agentsByPhase[phaseIdx] || [];
+                const phaseTitle = p.title || ('阶段 ' + phaseIdx);
+                return `
+                  <div class="rounded bg-gray-900/50 overflow-hidden">
+                    <div class="flex items-center gap-2 text-xs py-1.5 px-2 bg-gray-800/60 ${state === 'running' ? 'border-l-4 border-blue-600' : 'border-l-4 border-gray-600'}">
+                      <span class="${stateColor}">${stateIcon}</span>
+                      <span class="text-gray-300 font-semibold">${escapeHtml(phaseTitle)}</span>
+                      <span class="chip bg-gray-700 text-gray-500">#${phaseIdx}</span>
+                      ${phaseAgents.length ? `<span class="chip bg-purple-900/50 text-purple-300">${phaseAgents.length} 智能体</span>` : ''}
+                      ${p.detail ? `<span class="text-gray-500 ml-1 break-all">- ${escapeHtml(p.detail)}</span>` : ''}
+                    </div>
+                    ${phaseAgents.length ? `<div class="space-y-1 py-1 px-1">${phaseAgents.map(renderAgentItem).join('')}</div>` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      } else if (wfAgents.length > 0) {
+        // No phases defined, just list agents
+        phaseTreeHtml = `
+          <div class="mt-4">
+            <h4 class="text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">子智能体 (${wfAgents.length})</h4>
+            <div class="space-y-1">${wfAgents.map(renderAgentItem).join('')}</div>
+          </div>
+        `;
+      }
+
+      // Orphan agents (no phaseIndex match) shown separately
+      let orphanHtml = '';
+      if (orphanAgents.length > 0 && workflow.phases && workflow.phases.length > 0) {
+        orphanHtml = `
+          <div class="mt-3">
+            <h4 class="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">未归类子智能体 (${orphanAgents.length})</h4>
+            <div class="space-y-1">${orphanAgents.map(renderAgentItem).join('')}</div>
+          </div>
+        `;
+      }
+
+      const agentsHtml = phaseTreeHtml + orphanHtml;
+
+      // ---- Full metadata grid (every scalar field, nothing truncated) ----
+      const phaseCount = (workflow.phases || []).length;
+      const metaFields = [];
+      const pushMeta = (label, value) => {
+        if (value === undefined || value === null || value === '') return;
+        metaFields.push({ label, value: String(value) });
+      };
+      pushMeta('runId', workflow.runId);
+      pushMeta('workflowName', workflow.workflowName);
+      pushMeta('taskId', workflow.taskId);
+      pushMeta('状态', workflow.status);
+      pushMeta('默认模型', workflow.defaultModel);
+      pushMeta('阶段数', phaseCount);
+      pushMeta('子智能体数', workflow.agentCount != null ? workflow.agentCount : wfAgents.length);
+      pushMeta('开始时间', workflow.startTime != null ? formatTs(workflow.startTime) : '');
+      pushMeta('时间戳', workflow.timestamp != null ? formatTs(workflow.timestamp) : '');
+      pushMeta('执行时长', workflow.durationMs != null ? fmtDur(workflow.durationMs) : '');
+      pushMeta('总Token', workflow.totalTokens != null ? workflow.totalTokens.toLocaleString() : '');
+      pushMeta('工具调用', workflow.totalToolCalls != null ? workflow.totalToolCalls.toLocaleString() : '');
+      pushMeta('scriptPath', workflow.scriptPath);
+
+      const metaGridHtml = metaFields.length ? `
+        <div class="grid grid-cols-1 gap-2 mt-4 text-xs">
+          ${metaFields.map(f => `
+            <div class="bg-gray-900/50 rounded p-2 flex flex-col gap-0.5 min-w-0">
+              <div class="text-gray-500 shrink-0">${escapeHtml(f.label)}</div>
+              <div class="text-gray-300 font-mono break-all">${escapeHtml(f.value)}</div>
+            </div>
+          `).join('')}
+        </div>
+      ` : '';
+
+      // ---- Script source (collapsible code) ----
+      const scriptHtml = workflow.script ? `
+        <div class="mt-4">
+          <button type="button" data-toggle="wf-script" class="toggle-btn text-cyan-300 hover:text-cyan-200">📜 脚本源码 ▶</button>
+          <div data-section="wf-script" class="hidden mt-2">
+            <div class="code-block" style="max-height:400px;overflow-y:auto;">${escapeHtml(workflow.script)}</div>
+          </div>
+        </div>
+      ` : '';
+
+      // ---- Execution result: full highlighted JSON (collapsible) ----
+      const resultHtml = workflow.result != null ? `
+        <div class="bg-gray-800/50 rounded-lg p-4 mt-4">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h4 class="text-xs font-bold text-gray-400 uppercase">执行结果</h4>
+            <button type="button" data-toggle="wf-result" class="toggle-btn text-green-300 hover:text-green-200 ml-auto">📄 展开 ▶</button>
+          </div>
+          <div data-section="wf-result" class="hidden mt-2" style="max-height:500px;overflow-y:auto;">${renderJsonValue(workflow.result)}</div>
+        </div>
+      ` : '';
+
+      // ---- Error (full) ----
+      const errorHtml = workflow.error ? `
+        <div class="bg-red-900/30 border border-red-800 rounded-lg p-4 mt-4">
+          <h4 class="text-xs font-bold text-red-400 uppercase mb-2">❌ 错误信息</h4>
+          <pre class="text-xs text-red-300 whitespace-pre-wrap">${escapeHtml(workflow.error)}</pre>
+        </div>
+      ` : '';
+
+      el.detailContentInner.innerHTML = `
+        <div class="bg-gray-800/80 rounded-lg p-4 border border-gray-700">
+          <div class="flex items-start justify-between gap-2">
+            <h2 class="font-bold text-gray-200 break-all">${escapeHtml(workflow.workflowName || 'Workflow')}</h2>
+            <span class="chip ${statusColors[status] || 'text-gray-400 bg-gray-700'} shrink-0">${escapeHtml(status)}</span>
+          </div>
+
+          ${workflow.summary ? `<p class="text-xs text-gray-400 mt-2 break-all">${escapeHtml(workflow.summary)}</p>` : ''}
+
+          <h4 class="text-xs font-bold text-gray-400 uppercase tracking-wide mt-4 mb-1">元数据</h4>
+          ${metaGridHtml}
+
+          ${scriptHtml}
+
+          ${agentsHtml}
+        </div>
+
+        ${errorHtml}
+        ${resultHtml}
+      `;
+
+      // Attach event listeners for subagent items after rendering
+      el.detailContentInner.querySelectorAll('.wf-subagent-item').forEach(item => {
+        item.addEventListener('click', () => viewWorkflowSubagent(item.dataset.wfid, item.dataset.agentid));
+      });
+    }
+
+    function renderSubagentDetail(events, agentId, meta) {
+      el.detailLoading.classList.add('hidden');
+      el.detailEmpty.classList.add('hidden');
+      el.detailContentInner.classList.remove('hidden');
+
+      if (!events || events.length === 0) {
+        el.detailContentInner.innerHTML = `<div class="text-center text-gray-500 py-8">无事件数据</div>`;
+        return;
+      }
+
+      // Build meta chips: agentType, description
+      const agentType = meta && meta.agentType;
+      const description = meta && meta.description;
+      let metaChips = '';
+      if (agentType) {
+        metaChips += `<span class="chip bg-purple-700 text-purple-100 font-semibold">🤖 ${escapeHtml(agentType)}</span>`;
+      }
+      if (description) {
+        metaChips += `<span class="chip bg-gray-700 text-gray-300">📝 ${escapeHtml(truncate(description, 60))}</span>`;
+      }
+
+      // Header card with agent meta
+      let html = `<div class="bg-gray-800/80 rounded-lg p-4 border border-purple-700/50 mb-4">
+        <h2 class="font-bold text-purple-300 mb-2">🤖 Subagent: ${escapeHtml(agentId)}</h2>
+        ${metaChips ? `<div class="flex flex-wrap gap-2 mb-2">${metaChips}</div>` : ''}
+        <div class="text-xs text-gray-500">${events.length} 条事件记录</div>
+      </div>`;
+
+      // Reuse main session rendering: build a container, then append createMessageElement() for each event
+      html += `<div id="subagentMessagesList" class="space-y-3"></div>`;
+      el.detailContentInner.innerHTML = html;
+
+      const list = document.getElementById('subagentMessagesList');
+      const frag = document.createDocumentFragment();
+
+      // Build tool_use_id -> tool_result map so tool cards can merge their result.
+      const resultMap = buildToolResultMap(events);
+      const mergedIds = new Set();
+
+      events.forEach((ev, idx) => {
+        const div = createMessageElement(ev, idx, resultMap, mergedIds);
+        if (div) frag.appendChild(div);
+      });
+      list.appendChild(frag);
+
+      // Drill-down on drillable tool cards inside subagent detail is handled by the
+      // delegated listener attached to el.detailContentInner in init().
+
+      // Attach wf-subagent-item listeners (in case subagent has nested items)
+      list.querySelectorAll('.wf-subagent-item').forEach(item => {
+        item.addEventListener('click', (e) => {
+          e.stopPropagation();
+          viewWorkflowSubagent(item.dataset.wfid, item.dataset.agentid);
+        });
+      });
+    }
+
+    // ========== Event Handlers ==========
+    async function loadProjects() {
+      const projects = await fetchProjects();
+      if (!projects) return;
+
+      state.projects = projects;
+      el.projectSelect.innerHTML = '<option value="">选择项目...</option>';
+      projects.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.name;
+        opt.textContent = `${p.name} (${p.sessions?.length || 0} 会话)`;
+        el.projectSelect.appendChild(opt);
+      });
+    }
+
+    async function onProjectChange() {
+      const projectName = el.projectSelect.value;
+      state.currentProject = state.projects.find(p => p.name === projectName);
+
+      el.sessionSelect.innerHTML = '<option value="">加载中...</option>';
+      el.sessionSelect.disabled = true;
+      el.loadSessionBtn.disabled = true;
+
+      if (projectName) {
+        const sessions = await fetchSessions(projectName);
+        state.sessions = sessions || [];
+
+        el.sessionSelect.innerHTML = '<option value="">选择会话...</option>';
+        state.sessions.forEach(s => {
+          const opt = document.createElement('option');
+          opt.value = s.uuid;
+          const date = s.timestamp ? new Date(s.timestamp).toLocaleString('zh-CN') : '';
+          opt.textContent = `${s.uuid.substring(0, 8)}... (${date}) - ${s.subagentCount || 0} subagents, ${s.workflowCount || 0} workflows`;
+          el.sessionSelect.appendChild(opt);
+        });
+        el.sessionSelect.disabled = false;
+      } else {
+        el.sessionSelect.innerHTML = '<option value="">选择会话...</option>';
+      }
+    }
+
+    function onSessionChange() {
+      const sessionId = el.sessionSelect.value;
+      state.currentSession = state.sessions.find(s => s.uuid === sessionId);
+      el.loadSessionBtn.disabled = !sessionId;
+    }
+
+    async function loadSession() {
+      if (!state.currentSession) return;
+
+      // Reset
+      state.messages = [];
+      state.workflows = [];
+      state.subagents = [];
+      state.detailStack = [];
+      el.backBtn.classList.add('hidden');
+
+      // Show loading
+      el.emptyState.classList.add('hidden');
+      el.messagesList.classList.add('hidden');
+      el.detailContentInner.classList.add('hidden');
+      el.detailLoading.classList.add('hidden');
+      el.detailEmpty.classList.remove('hidden');
+      el.loadingState.classList.remove('hidden');
+
+      // Load data
+      const [messages, workflows, subagents] = await Promise.all([
+        fetchSessionMain(state.currentSession.uuid),
+        fetchWorkflows(state.currentSession.uuid),
+        fetchSubagents(state.currentSession.uuid)
+      ]);
+
+      state.messages = messages || [];
+      state.workflows = workflows || [];
+      state.subagents = subagents || [];
+
+      // Render
+      el.loadingState.classList.add('hidden');
+      renderMessages();
+      renderMainDetail();
+      showDetailPanel();
+      updateBreadcrumb();
+
+      showToast(`已加载 ${state.messages.length} 条事件`, 'success');
+    }
+
+    // ========== Panel Resizing ==========
+    function initResizer() {
+      let isResizing = false;
+      let startX, startWidth;
+
+      el.resizer.addEventListener('mousedown', e => {
+        isResizing = true;
+        startX = e.clientX;
+        startWidth = el.rightPanel.offsetWidth;
+        document.body.style.cursor = 'col-resize';
+        document.body.style.userSelect = 'none';
+      });
+
+      document.addEventListener('mousemove', e => {
+        if (!isResizing) return;
+        const diff = startX - e.clientX;
+        const newWidth = Math.min(Math.max(280, startWidth + diff), 900);
+        el.rightPanel.style.width = `${newWidth}px`;
+      });
+
+      document.addEventListener('mouseup', () => {
+        if (isResizing) {
+          isResizing = false;
+          document.body.style.cursor = '';
+          document.body.style.userSelect = '';
+        }
+      });
+    }
+
+    // ========== Init ==========
+    // One delegated click handler per stable container handles:
+    //   1. [data-toggle] buttons -> expand/collapse a tool-card section (params/result)
+    //   2. drillable tool cards (whole-card click) / [data-drill] buttons -> drill into workflow/agent
+    // Delegation survives innerHTML re-renders and avoids per-element binding (per CLAUDE.md rule 7.2).
+    function attachToolCardDelegation(container) {
+      container.addEventListener('click', (e) => {
+        // 1. Toggle buttons inside a tool card / standalone result.
+        const toggleBtn = e.target.closest('[data-toggle]');
+        if (toggleBtn) {
+          e.stopPropagation();
+          toggleToolSection(toggleBtn);
+          return;
+        }
+        // 2. Drillable tool card click.
+        const card = e.target.closest('.tool-card[data-toolcallid][data-tooltype]');
+        if (card) {
+          const tcid = card.dataset.toolcallid;
+          const ttype = card.dataset.tooltype;
+          if (ttype === 'workflow') viewWorkflowByToolCall(tcid);
+          else if (ttype === 'agent') viewSubagentByToolCall(tcid);
+        }
+      });
+    }
+
+    function init() {
+      el.projectSelect.addEventListener('change', onProjectChange);
+      el.sessionSelect.addEventListener('change', onSessionChange);
+      el.loadSessionBtn.addEventListener('click', loadSession);
+      el.filterSelect.addEventListener('change', () => {
+        state.filter = el.filterSelect.value;
+        renderMessages();
+      });
+      el.searchInput.addEventListener('input', () => {
+        state.search = el.searchInput.value;
+        renderMessages();
+      });
+      el.backBtn.addEventListener('click', popStack);
+
+      // Delegated handlers (attached once to stable containers).
+      attachToolCardDelegation(el.messagesList);
+      attachToolCardDelegation(el.detailContentInner);
+
+      initResizer();
+      loadProjects();
+
+      el.emptyState.classList.remove('hidden');
+      el.loadingState.classList.add('hidden');
+    }
+
+    init();
+  </script>
+</body>
+</html>

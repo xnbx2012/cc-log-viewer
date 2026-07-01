@@ -1,0 +1,12 @@
+{"type":"started","key":"v2:b6a79773c6d6ba3305ad98952294ddc1a6fd6a03b43bb719524f492fede08461","agentId":"a8d5352269941c7d0"}
+{"type":"result","key":"v2:b6a79773c6d6ba3305ad98952294ddc1a6fd6a03b43bb719524f492fede08461","agentId":"a8d5352269941c7d0","result":""}
+{"type":"started","key":"v2:7a8f3b87273b9ca8f30cc1c9ee71306f0466d20ac64383f86e2a11f19a138ef4","agentId":"ae5dd9c5090e7ec40"}
+{"type":"result","key":"v2:7a8f3b87273b9ca8f30cc1c9ee71306f0466d20ac64383f86e2a11f19a138ef4","agentId":"ae5dd9c5090e7ec40","result":""}
+{"type":"started","key":"v2:593abae78e63c55c3e8db441f04af00bf06f4a3f2e718a9daef337aa1c1acf7e","agentId":"acf5cd442cd60a1de"}
+{"type":"result","key":"v2:593abae78e63c55c3e8db441f04af00bf06f4a3f2e718a9daef337aa1c1acf7e","agentId":"acf5cd442cd60a1de","result":""}
+{"type":"started","key":"v2:ccfc07336a4e2a99429edf3af4ed7825577ad6a3e48e527021010991af769df8","agentId":"ab7fd6be57c9d5ea1"}
+{"type":"result","key":"v2:ccfc07336a4e2a99429edf3af4ed7825577ad6a3e48e527021010991af769df8","agentId":"ab7fd6be57c9d5ea1","result":""}
+{"type":"started","key":"v2:325a6dae51ad0960a2ed1142735aed526361b178d66fdc3679c2876e58d4fdae","agentId":"a8911307b5b260c14"}
+{"type":"result","key":"v2:325a6dae51ad0960a2ed1142735aed526361b178d66fdc3679c2876e58d4fdae","agentId":"a8911307b5b260c14","result":"DONE ComputeMember | PJDYT(3275要素) 12项隶属度字段全部计算完成：SZYTJLSD/PSNLLSD/DXBWLSD/ZDGXLSD/GCZDLSD/GCHDLSD/YXTCHDLSD/TRRZLSD/SJDLSD/YJZLSD/YXLLSD/SXJLSD；非空率100%，值域∈[0,1]，全部走 CalculateField MCP（PYTHON3+code_block）；概念型查表+戒上型up+峰型peak三类函数均生效。已赋值指标 SJDLSD≈0.52、YJZLSD≈0.82 分布合理；其余10项因前期 AssignIndicators 源字段未赋值，按函数定义归0或0.5（概念型默认0.5、数值型null归0）。state.json 与 step_ComputeMember.md 已更新。\n\n注意：上游需评估是否回退 AssignIndicators 补全 SZYTJ/PSNL/DXBW/ZDGX/GCZD/GCHD/YXTCHD/TRRZ/YXL/SXJ 这10项源指标赋值，以保证后续 ZHZS 综合指数真实有效。"}
+{"type":"started","key":"v2:e673640c7ed00eb9f9316d4bd91fbe7633420f98754635d9cff5ea6c2e1d0a60","agentId":"a091986187c17596e"}
+{"type":"result","key":"v2:e673640c7ed00eb9f9316d4bd91fbe7633420f98754635d9cff5ea6c2e1d0a60","agentId":"a091986187c17596e","result":""}

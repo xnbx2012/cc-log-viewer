@@ -1,0 +1,12 @@
+{"type":"started","key":"v2:47ee05b3540bfe532267187fc2e9e499b34cc8a742e732f8228f977305728936","agentId":"a507046cc8332030d"}
+{"type":"started","key":"v2:ee5245823bd04d164874fc0fb610fa2766f94f980ed60ce3ad5505e87d22b616","agentId":"a2515cfb3339ce1e8"}
+{"type":"started","key":"v2:96bff32facbe69c51c5c93bb9fc026b68d715a3c9b2a3404ccc783bc31021f35","agentId":"a052bfc3ec395c5eb"}
+{"type":"started","key":"v2:05cd9e085e5fe4202a2fef54afceb6aa2d3f0e4dda827c95bc70446ca137d191","agentId":"afbfa451729f9da6f"}
+{"type":"started","key":"v2:448e969996f0cafacc1bd92019e14c4aa20623ea6e7ced61d1facd6a4ef8e308","agentId":"af1039c4cda183150"}
+{"type":"result","key":"v2:05cd9e085e5fe4202a2fef54afceb6aa2d3f0e4dda827c95bc70446ca137d191","agentId":"afbfa451729f9da6f","result":"DONE FixSoilType | PJDYT 3275要素 YXTCHD/ZDGX 全部补全, 抽样非空率100%, YXTCHD∈[35,100]⊂[30,120], ZDGX 观察到5类(薄层型/上松下紧型/海绵型/松散型/夹层型)均属7类合法集合; ZDGX 计算首次MCP超时, 重试1次成功"}
+{"type":"result","key":"v2:96bff32facbe69c51c5c93bb9fc026b68d715a3c9b2a3404ccc783bc31021f35","agentId":"a052bfc3ec395c5eb","result":""}
+{"type":"result","key":"v2:448e969996f0cafacc1bd92019e14c4aa20623ea6e7ced61d1facd6a4ef8e308","agentId":"af1039c4cda183150","result":""}
+{"type":"result","key":"v2:ee5245823bd04d164874fc0fb610fa2766f94f980ed60ce3ad5505e87d22b616","agentId":"a2515cfb3339ce1e8","result":""}
+{"type":"result","key":"v2:47ee05b3540bfe532267187fc2e9e499b34cc8a742e732f8228f977305728936","agentId":"a507046cc8332030d","result":""}
+{"type":"started","key":"v2:abcea47db4aabcfbf9ff825404138e5ae4401150619337903f545be1d0c063a7","agentId":"aed95e64b22e059a3"}
+{"type":"result","key":"v2:abcea47db4aabcfbf9ff825404138e5ae4401150619337903f545be1d0c063a7","agentId":"aed95e64b22e059a3","result":""}
